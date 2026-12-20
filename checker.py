@@ -98,6 +98,7 @@ def validate(name):
             return "Unavailable", "Did not pass signup validation"
         return "Unknown", "Unexpected reply"
     except HTTPError as error:
+        error.close()
         if error.code == 429:
             return "Unknown", "Rate limited. Try later"
         return "Unknown", f"HTTP {error.code}"
@@ -105,11 +106,14 @@ def validate(name):
         return "Unknown", "Connection or response error"
 
 
-def run_batch(names, stop, send):
+def run_batch(names, stop, send, history=None):
     last = 0
     for name in names:
         if stop.is_set():
             return
+        if history is not None and name.casefold() in history:
+            send((name, "Skipped", "Previously checked"))
+            continue
         invalid = local_error(name)
         if invalid:
             send((name, *invalid))
@@ -117,7 +121,9 @@ def run_batch(names, stop, send):
         if stop.wait(max(0, last + DELAY - time.monotonic())):
             return
         state, detail = validate(name)
-        send((name, state, detail))
+        saved = send((name, state, detail))
+        if history is not None and state in ("Available", "Unavailable") and saved is not False:
+            remember(name, history)
         if state == "Unknown":
             return
         if state != "Invalid":
@@ -125,6 +131,24 @@ def run_batch(names, stop, send):
 
 
 AUTOSAVE = Path.home() / "Plush-Available.txt"
+
+
+HISTORY = Path.home() / ".plush-checked.txt"
+
+
+def read_history():
+    try:
+        with HISTORY.open(encoding="ascii") as stream:
+            return {line.strip().casefold() for line in stream if line.strip()}
+    except FileNotFoundError:
+        return set()
+
+
+def remember(name, history):
+    key = name.casefold()
+    with HISTORY.open("a", encoding="ascii") as stream:
+        stream.write(key + "\n")
+    history.add(key)
 
 
 def saved_names():
@@ -199,6 +223,19 @@ def main():
         seen = saved_names()
     except (OSError, UnicodeError):
         seen = set()
+    try:
+        history = read_history()
+        if not HISTORY.exists() and seen:
+            with HISTORY.open("x", encoding="ascii") as stream:
+                for key in seen:
+                    if not local_error(key):
+                        stream.write(key + "\n")
+                        history.add(key)
+    except (OSError, UnicodeError) as error:
+        messagebox.showerror("Cannot read history", str(error))
+        root.destroy()
+        return
+    skipped = 0
     running = False
     total = 0
 
@@ -346,10 +383,13 @@ def main():
                 stop.set()
                 item = (name, state, "Autosave failed — use Save available")
         queue.put(item)
+        return not item[2].startswith("Autosave failed")
 
     def worker(names):
         try:
-            run_batch(names, stop, record)
+            run_batch(names, stop, record, history)
+        except OSError as error:
+            queue.put(("History", "Unknown", f"History error: {error}"))
         finally:
             queue.put(None)
 
@@ -378,10 +418,11 @@ def main():
     active = None
 
     def start(mode=None):
-        nonlocal active
+        nonlocal active, skipped
         nonlocal running, pending, total
         if running:
             return
+        skipped = 0
         active = mode
         if mode:
             first = offsets.get(mode, 0)
@@ -410,25 +451,31 @@ def main():
         threading.Thread(target=worker, args=(names,), daemon=True).start()
 
     def poll():
-        nonlocal running
+        nonlocal running, skipped
         try:
-            for _ in range(100):
+            for row_index in range(500):
                 item = queue.get_nowait()
                 if item is None:
                     running = False
                     for widget in locked:
                         widget.config(state="normal")
                     cancel.config(state="disabled")
+                    progress.config(value=total-len(pending))
                     word = "Stopped" if pending else "Done"
                     if active:
                         refresh()
                         word += f" • {active} {offsets.get(active, 0):,}/{SIZES[active]:,}"
                         if not save_progress():
                             word += " (unsaved)"
-                    status.config(text=f"{word} • {len(hits)} hits this session • {len(pending)} left in batch")
+                    status.config(text=f"{word} • {skipped} skipped • {len(hits)} hits • {len(pending)} left")
                     break
                 name, state, detail = item
-                tree.insert("", "end", values=item, tags=(state,))
+                if state == "Skipped":
+                    skipped += 1
+                else:
+                    tree.insert("", "end", values=item, tags=(state,))
+                if detail.startswith("History error:"):
+                    messagebox.showerror("History write failed", detail)
                 if detail.startswith("Autosave failed"):
                     messagebox.showerror("Autosave failed", f"Cannot write {AUTOSAVE}. Use Save available.")
                 if state == "Available" and name.casefold() not in session_names:
@@ -438,16 +485,29 @@ def main():
                     pending.popleft()
                     if active:
                         offsets[active] = offsets.get(active, 0) + 1
-                        if offsets[active] % 10 == 0:
+                        if state != "Skipped" and offsets[active] % 10 == 0:
                             save_progress()
+                if state == "Skipped" and row_index < 499:
+                    continue
                 progress.config(value=total-len(pending))
                 prefix = f"{active} {offsets.get(active, 0):,}/{SIZES[active]:,} • " if active else ""
                 status.config(text=prefix + f"{total-len(pending)}/{total} checked • {len(hits)} hits this session")
         except Empty:
             pass
-        root.after(80, poll)
+        root.after(1 if not queue.empty() else 80, poll)
 
-    locked = [editor, button(controls, "Import TXT", load),
+    def clear_history():
+        if messagebox.askyesno("Clear checked history", "Forget previous checks? Saved hits and preset positions stay intact."):
+            try:
+                HISTORY.unlink(missing_ok=True)
+                HISTORY.touch()
+            except OSError as error:
+                messagebox.showerror("History error", str(error))
+                return
+            history.clear()
+            status.config(text="History cleared. Saved hits kept.")
+
+    locked = [editor, button(footer, "Clear history", clear_history), button(controls, "Import TXT", load),
               seed, button(design, "Suggest 10", suggest),
               button(design, "Format grid", grid, mint),
               button(controls, "Clear", lambda: editor.delete("1.0", "end")),

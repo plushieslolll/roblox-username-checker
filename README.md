@@ -49,3 +49,11 @@ Type a word like **fox** or **plush** and choose **Suggest 10**. The first two i
 **Format grid** automatically works through the entire editor list in chunks of 100. It runs locally without contacting any platform. Basic ASCII patterns cover Discord, GitHub, Instagram, X, Twitch, TikTok, YouTube, Reddit and Roblox. These are conservative brainstorming filters. They cannot establish signup eligibility, moderation, reserved words, Unicode support or availability. Confirm your favorite in the platform's own settings.
 
 The preview shows up to 1,000 rows. Choose a platform or All platforms to export matching names from the full list. Format matches are separate from Roblox's available-name file. Live checks remain Roblox-only and preset runs are still manual.
+
+## Checked history in 1.4
+
+Completed Roblox results are remembered across sessions. Repeat names, including case variants, are counted as skipped before any network wait. Unknown results remain retryable. Invalid formats are rejected locally. Offline format comparisons never mark names as checked.
+
+History is stored locally in plaintext at ~/.plush-checked.txt. The first run imports valid names from Plush-Available.txt when no history file exists. Older versions did not record unavailable names, so those cannot be imported. Preset positions are preserved. Skips count toward the current 100-name preset window.
+
+Use **Clear history** to allow fresh checks when availability may have changed. This leaves saved hits and preset positions intact. Use **Reset presets** separately to rewind their positions.
