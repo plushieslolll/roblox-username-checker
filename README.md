@@ -41,3 +41,11 @@ Progress is saved in `.plush-name-progress.json` in your home folder every ten r
 The app appends each available result to Plush-Available.txt in your home folder. Use **Autosave info** to see its full path. The file is local plain text and persists after closing. Results are deduplicated across sessions and can become stale. Delete it with the app closed to clear the history.
 
 Local format errors skip the network wait. Online checks keep their original pacing and stop on errors. Preset batches still require a click to continue.
+
+## Username studio in 1.3
+
+Type a word like **fox** or **plush** and choose **Suggest 10**. The first two ideas use -ify and -ification. Clear the word field for a random seed. New suggestions append without repeating names already in the editor.
+
+**Format grid** automatically works through the entire editor list in chunks of 100. It runs locally without contacting any platform. Basic ASCII patterns cover Discord, GitHub, Instagram, X, Twitch, TikTok, YouTube, Reddit and Roblox. These are conservative brainstorming filters. They cannot establish signup eligibility, moderation, reserved words, Unicode support or availability. Confirm your favorite in the platform's own settings.
+
+The preview shows up to 1,000 rows. Choose a platform or All platforms to export matching names from the full list. Format matches are separate from Roblox's available-name file. Live checks remain Roblox-only and preset runs are still manual.

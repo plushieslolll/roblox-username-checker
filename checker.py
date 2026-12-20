@@ -141,6 +141,40 @@ def autosave(name, seen):
         seen.add(name.casefold())
 
 
+
+# Conservative ASCII presets for brainstorming, not signup policies.
+RULES = {
+    "Discord": r"(?!.*\.\.)[a-z0-9_.]{2,32}",
+    "GitHub": r"(?!-)(?!.*--)[a-zA-Z0-9-]{1,39}(?<!-)",
+    "Instagram": r"(?!\.)(?!.*\.\.)[a-zA-Z0-9_.]{1,30}(?<!\.)",
+    "X": r"[a-zA-Z0-9_]{5,15}",
+    "Twitch": r"[a-zA-Z0-9_]{4,25}",
+    "TikTok": r"[a-zA-Z0-9_.]{2,24}(?<!\.)",
+    "YouTube": r"[a-zA-Z0-9][a-zA-Z0-9_.-]{1,28}[a-zA-Z0-9]",
+    "Reddit": r"[a-zA-Z0-9_-]{3,20}",
+    "Roblox": r"(?!_)(?!.*_.*_)[a-zA-Z0-9_]{3,20}(?<!_)",
+}
+PATTERNS = {key: re.compile(value) for key, value in RULES.items()}
+
+
+def matches(name):
+    return [key for key, expr in PATTERNS.items() if expr.fullmatch(name)]
+
+
+def suggestions(word):
+    word = word.strip().lower() or secrets.choice(WORDS)
+    if not re.fullmatch("[a-z]{1,9}", word):
+        raise ValueError("Enter one word with 1–9 English letters.")
+    stem = word[:-1] if word.endswith("e") and len(word) > 2 and not word.endswith("ee") else word
+    endings = ["verse", "core", "wave", "bloom", "byte", "dream", "vault", "coded",
+               "haven", "nova", "mode", "glow", "scape", "veil", "drift", "craft",
+               "pulse", "haven", "pixel", "lab", "shift", "dust", "loop", "club"]
+    pool = [word + end for end in dict.fromkeys(endings)]
+    pool += [prefix + word for prefix in ("hey", "its", "only", "astro", "lunar", "neon")]
+    pool += [stem + end for end in ("ist", "ology", "iverse", "ium", "ifyme")]
+    return [stem + "ify", stem + "ification"] + secrets.SystemRandom().sample(pool, 8)
+
+
 def main():
     import tkinter as tk
     from tkinter import filedialog, messagebox, ttk
@@ -149,7 +183,7 @@ def main():
     root = tk.Tk()
     root.title("Plush • Roblox Username Checker")
     root.geometry("760x740")
-    root.minsize(620, 630)
+    root.minsize(620, 680)
     bg, panel, pink, mint, fg = "#121321", "#22263b", "#ffb5d5", "#85f3d4", "#eef0ff"
     root.configure(bg=bg, padx=24, pady=18)
     style = ttk.Style(root)
@@ -180,11 +214,17 @@ def main():
         return widget
 
     label("PLUSH   /   NAME LAB", mint)
-    label("Roblox username checker", fg, 23)
-    label("Paste names or click a preset to check the next 100.", pink)
+    label("Username studio", fg, 21)
+    label("Roblox live checks • Presets check 100. Format grid runs locally.", pink)
     editor = tk.Text(root, height=4, bg=panel, fg=fg, insertbackground=mint,
                      font=("Courier", 12), relief="flat", padx=12, pady=10)
     editor.pack(fill="x", pady=6)
+    design = tk.Frame(root, bg=bg)
+    design.pack(fill="x", pady=3)
+    tk.Label(design, text="Word", bg=bg, fg=mint).pack(side="left", padx=5)
+    seed = tk.Entry(design, width=14, bg=panel, fg=fg, insertbackground=mint, font=("Arial", 12))
+    seed.pack(side="left", padx=8, ipady=5)
+    seed.insert(0, "plush")
     modes = tk.Frame(root, bg=bg)
     modes.pack(fill="x", pady=4)
     label("L = letters  •  C = letters, digits, optional _  •  OG = words", mint, 10)
@@ -217,11 +257,74 @@ def main():
                 messagebox.showerror("Import failed", str(exc))
 
     def suggest():
-        names = [secrets.choice(["Moon", "Mint", "Peach", "Star", "Mochi", "Cloud"])
-                 + secrets.choice(["Bun", "Nova", "Fern", "Orbit", "Otter", "Ripple"])
-                 + str(secrets.randbelow(10000)) for _ in range(10)]
-        editor.insert("end", "\n" + "\n".join(names))
+        try:
+            names = suggestions(seed.get())
+        except ValueError as exc:
+            status.config(text=str(exc))
+            return
+        existing = {n.casefold() for n in candidates(editor.get("1.0", "end"))}
+        fresh = [n for n in names if n not in existing]
+        editor.insert("end", "\n" + "\n".join(fresh))
         editor.see("end")
+        status.config(text=f"Added {len(fresh)} ideas. Use Format grid for offline comparisons.")
+
+    def grid():
+        names = candidates(editor.get("1.0", "end"))
+        if not names:
+            status.config(text="Paste names or click Suggest 10 first.")
+            return
+        win = tk.Toplevel(root, bg=bg)
+        win.title("Format grid • Offline only")
+        win.geometry("1020x520")
+        win.transient(root)
+        win.grab_set()
+        tk.Label(win, text="Basic ASCII filters only • A match does not mean available",
+                 fg=pink, bg=bg, font=("Arial", 12, "bold")).pack(pady=8)
+        info = tk.Label(win, bg=bg, fg=mint)
+        info.pack()
+        bottom = tk.Frame(win, bg=bg)
+        bottom.pack(side="bottom", pady=10)
+        body = tk.Frame(win)
+        body.pack(fill="both", expand=True, padx=12)
+        table = ttk.Treeview(body, columns=["Name", *PATTERNS], show="headings")
+        for col in table["columns"]:
+            table.heading(col, text=col)
+            table.column(col, width=165 if col == "Name" else 88, anchor="center", stretch=False)
+        for orient, side, fill, view, option in [
+            ("horizontal", "bottom", "x", table.xview, "xscrollcommand"),
+            ("vertical", "right", "y", table.yview, "yscrollcommand")
+        ]:
+            bar = ttk.Scrollbar(body, orient=orient, command=view)
+            bar.pack(side=side, fill=fill)
+            table.configure(**{option: bar.set})
+        table.pack(fill="both", expand=True)
+        selected = tk.StringVar(win, value="All platforms")
+        choice = ttk.Combobox(bottom, textvariable=selected, state="readonly",
+                              values=["All platforms", *PATTERNS])
+        choice.pack(side="left", padx=8)
+        passed = {key: [] for key in ["All platforms", *PATTERNS]}
+        export = button(bottom, "Save format matches", lambda: save(passed[selected.get()]), mint)
+        export.config(state="disabled")
+        button(bottom, "Close", win.destroy)
+        def chunk(i=0):
+            end = min(i+100, len(names))
+            for name in names[i:end]:
+                good = matches(name)
+                for key in good:
+                    passed[key].append(name)
+                if len(good) == len(PATTERNS):
+                    passed["All platforms"].append(name)
+                if i < 1000:
+                    table.insert("", "end", values=[name, *["Yes" if k in good else "—" for k in PATTERNS]])
+            text = f"{end:,}/{len(names):,} processed   •   {len(passed['All platforms']):,} fit all"
+            if end > 1000:
+                text += "   •   Preview limited to 1,000 rows"
+            info.config(text=text)
+            if end < len(names):
+                win.after(1, chunk, end)
+            else:
+                export.config(state="normal")
+        chunk()
 
     def save(values):
         if not values:
@@ -345,7 +448,8 @@ def main():
         root.after(80, poll)
 
     locked = [editor, button(controls, "Import TXT", load),
-              button(controls, "Suggest 10", suggest),
+              seed, button(design, "Suggest 10", suggest),
+              button(design, "Format grid", grid, mint),
               button(controls, "Clear", lambda: editor.delete("1.0", "end")),
               button(controls, "Check names", start, mint)]
     for mode in SIZES:
