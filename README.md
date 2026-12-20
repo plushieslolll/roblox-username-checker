@@ -35,3 +35,9 @@ Click a preset to immediately check the next 100 candidates (or fewer at the end
 C includes lowercase English letters, digits and optionally one interior underscore. L names also appear in C. Each preset has its own counter. No case variants. OG is a fixed starter list. Import your own TXT for more words.
 
 Progress is saved in `.plush-name-progress.json` in your home folder every ten results and at batch end. Use one window at a time. Reset presets clears all five counters. Unknown results stay pending. Save unchecked exports only the current batch. Save available exports hits across this session. Save before closing.
+
+## Automatic saving in 1.2
+
+The app appends each available result to Plush-Available.txt in your home folder. Use **Autosave info** to see its full path. The file is local plain text and persists after closing. Results are deduplicated across sessions and can become stale. Delete it with the app closed to clear the history.
+
+Local format errors skip the network wait. Online checks keep their original pacing and stop on errors. Preset batches still require a click to continue.

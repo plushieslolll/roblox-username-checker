@@ -74,11 +74,18 @@ def candidates(text):
     return list(unique.values())
 
 
-def validate(name):
+def local_error(name):
     if not re.fullmatch(r"[A-Za-z0-9_]{3,20}", name):
         return "Invalid", "Use 3–20 letters, digits or underscores"
     if name.startswith("_") or name.endswith("_") or name.count("_") > 1:
         return "Invalid", "Use at most one interior underscore"
+    return None
+
+
+def validate(name):
+    error = local_error(name)
+    if error:
+        return error
     query = urlencode({"request.username": name, "request.context": "Signup",
                        "request.birthday": "2000-01-01"})
     try:
@@ -101,6 +108,12 @@ def validate(name):
 def run_batch(names, stop, send):
     last = 0
     for name in names:
+        if stop.is_set():
+            return
+        invalid = local_error(name)
+        if invalid:
+            send((name, *invalid))
+            continue
         if stop.wait(max(0, last + DELAY - time.monotonic())):
             return
         state, detail = validate(name)
@@ -109,6 +122,23 @@ def run_batch(names, stop, send):
             return
         if state != "Invalid":
             last = time.monotonic()
+
+
+AUTOSAVE = Path.home() / "Plush-Available.txt"
+
+
+def saved_names():
+    try:
+        return {line.casefold() for line in AUTOSAVE.read_text(encoding="utf-8").splitlines()}
+    except FileNotFoundError:
+        return set()
+
+
+def autosave(name, seen):
+    if name.casefold() not in seen:
+        with AUTOSAVE.open("a", encoding="utf-8") as output:
+            output.write(name + "\n")
+        seen.add(name.casefold())
 
 
 def main():
@@ -130,6 +160,11 @@ def main():
     style.configure("Horizontal.TProgressbar", background=mint, troughcolor=panel)
     stop, queue = threading.Event(), Queue()
     hits, pending = [], []
+    session_names = set()
+    try:
+        seen = saved_names()
+    except (OSError, UnicodeError):
+        seen = set()
     running = False
     total = 0
 
@@ -199,9 +234,19 @@ def main():
             except OSError as exc:
                 messagebox.showerror("Export failed", str(exc))
 
+    def record(item):
+        name, state, detail = item
+        if state == "Available":
+            try:
+                autosave(name, seen)
+            except OSError:
+                stop.set()
+                item = (name, state, "Autosave failed — use Save available")
+        queue.put(item)
+
     def worker(names):
         try:
-            run_batch(names, stop, queue.put)
+            run_batch(names, stop, record)
         finally:
             queue.put(None)
 
@@ -281,7 +326,10 @@ def main():
                     break
                 name, state, detail = item
                 tree.insert("", "end", values=item, tags=(state,))
-                if state == "Available" and name not in hits:
+                if detail.startswith("Autosave failed"):
+                    messagebox.showerror("Autosave failed", f"Cannot write {AUTOSAVE}. Use Save available.")
+                if state == "Available" and name.casefold() not in session_names:
+                    session_names.add(name.casefold())
                     hits.append(name)
                 if state != "Unknown":
                     pending.popleft()
@@ -309,12 +357,19 @@ def main():
     cancel.config(state="disabled")
     button(footer, "Save available", lambda: save(hits), mint)
     button(footer, "Save unchecked", lambda: save(pending))
+    button(footer, "Autosave info", lambda: messagebox.showinfo(
+        "Autosave", f"Available names are appended to {AUTOSAVE} as they are found.\n"
+        "Older results may no longer be available."))
+
     def close():
+        if running:
+            stop.set()
+            status.config(text="Stopping after the current request…")
+            root.after(200, close)
+            return
         if hits and not messagebox.askyesno("Close", "Closing clears session hits. Close anyway?"):
             return
         stop.set()
-        if running and active:
-            save_progress()
         root.destroy()
 
     root.protocol("WM_DELETE_WINDOW", close)
