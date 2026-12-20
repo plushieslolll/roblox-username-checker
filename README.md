@@ -19,3 +19,19 @@ Available means the name passed validation at that moment. It does not reserve t
 ## Tests
 
 Run `python -m unittest` for offline tests using simulated responses.
+
+## Short-name presets
+
+Click a preset to immediately check the next 100 candidates (or fewer at the end). Click again after it stops to continue. Only start a batch you intend to check. A full 4C pass would take over 41 days even without network overhead. The app never loops batches automatically.
+
+| Button | Candidates | Count |
+| --- | --- | ---: |
+| 3L | Three letters | 17,576 |
+| 4L | Four letters | 456,976 |
+| 3C | Three characters | 47,952 |
+| 4C | Four characters | 1,772,928 |
+| OG | Curated single words | 146 |
+
+C includes lowercase English letters, digits and optionally one interior underscore. L names also appear in C. Each preset has its own counter. No case variants. OG is a fixed starter list. Import your own TXT for more words.
+
+Progress is saved in `.plush-name-progress.json` in your home folder every ten results and at batch end. Use one window at a time. Reset presets clears all five counters. Unknown results stay pending. Save unchecked exports only the current batch. Save available exports hits across this session. Save before closing.

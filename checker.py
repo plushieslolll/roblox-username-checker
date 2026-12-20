@@ -1,5 +1,7 @@
 """Plush Name Check. Check candidate Roblox signup names from a local list."""
 import json
+import string
+from pathlib import Path
 import time
 from http.client import HTTPException
 import re
@@ -12,6 +14,56 @@ from urllib.request import urlopen
 
 ENDPOINT = "https://auth.roblox.com/v1/usernames/validate?"
 DELAY = 2
+
+
+LETTERS = string.ascii_lowercase
+CHARS = LETTERS + string.digits
+WORDS = tuple(dict.fromkeys("""
+ace air angel apple aqua arch ash atlas aura autumn axe axis
+baby bear bee berry bird black blade blaze bloom blue bolt bone breeze bunny
+cake calm candy cat chaos charm cherry chill cloud clover cocoa comet coral cosmo crown crystal
+dawn day dream drop dusk dust echo ember envy fairy fang fern fire flame flash flower fox frost
+ghost glow gold grape green halo haze heart honey hope ice ink jade joy king kitten koi lake leaf
+light lime love lucky luna magic mango mars mint mist moon moss night nova ocean olive onyx orbit
+panda peach pearl petal pink pixel plush polar pop prince pulse rain raven red river rose ruby
+sage sand sea shadow shine sky sleep snow solar soul spark star storm sugar summer sun sweet
+tea tiger toast tree velvet violet void wave wind winter wish wolf world zen zero
+""".split()))
+SIZES = {"3L": 26**3, "4L": 26**4, "3C": 36**3 + 36**2,
+         "4C": 36**4 + 2 * 36**3, "OG": len(WORDS)}
+BATCH = 100
+STATE = Path.home() / ".plush-name-progress.json"
+
+
+def name_at(mode, index):
+    if not 0 <= index < SIZES[mode]:
+        raise IndexError(index)
+    if mode == "OG":
+        return WORDS[index]
+    alphabet = LETTERS if mode.endswith("L") else CHARS
+    length = int(mode[0])
+    base = len(alphabet)
+    position = None
+    if index >= base**length:
+        length -= 1
+        position, index = divmod(index - base**(length + 1), base**length)
+    chars = []
+    for _ in range(length):
+        index, digit = divmod(index, base)
+        chars.append(alphabet[digit])
+    chars.reverse()
+    if position is not None:
+        chars.insert(position + 1, "_")
+    return "".join(chars)
+
+
+def read_progress():
+    try:
+        data = json.loads(STATE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {k: v for k, v in data.items() if k in SIZES and type(v) is int
+            and 0 <= v <= SIZES[k]} if isinstance(data, dict) else {}
 
 
 def candidates(text):
@@ -94,10 +146,13 @@ def main():
 
     label("PLUSH   /   NAME LAB", mint)
     label("Roblox username checker", fg, 23)
-    label("Paste names separated by commas, spaces or new lines.", pink)
-    editor = tk.Text(root, height=6, bg=panel, fg=fg, insertbackground=mint,
+    label("Paste names or click a preset to check the next 100.", pink)
+    editor = tk.Text(root, height=4, bg=panel, fg=fg, insertbackground=mint,
                      font=("Courier", 12), relief="flat", padx=12, pady=10)
     editor.pack(fill="x", pady=6)
+    modes = tk.Frame(root, bg=bg)
+    modes.pack(fill="x", pady=4)
+    label("L = letters  •  C = letters, digits, optional _  •  OG = words", mint, 10)
     controls = tk.Frame(root, bg=bg)
     controls.pack(fill="x", pady=6)
     status = label("Ready • Signup estimates only. Names are sent to Roblox.", mint)
@@ -150,19 +205,53 @@ def main():
         finally:
             queue.put(None)
 
-    def start():
+    offsets = read_progress()
+    mode_buttons = {}
+
+    def refresh():
+        for key, widget in mode_buttons.items():
+            widget.config(text=key + (" ✓" if offsets.get(key, 0) == SIZES[key] else ""))
+
+    def save_progress():
+        try:
+            temp = STATE.with_suffix(".tmp")
+            temp.write_text(json.dumps(offsets), encoding="utf-8")
+            temp.replace(STATE)
+            return True
+        except OSError:
+            return False
+
+    def reset():
+        if messagebox.askyesno("Reset presets", "Restart all five preset lists from the beginning?"):
+            offsets.clear()
+            refresh()
+            status.config(text="Presets reset." if save_progress() else "Reset in memory only.")
+
+    active = None
+
+    def start(mode=None):
+        nonlocal active
         nonlocal running, pending, total
         if running:
             return
-        names = candidates(editor.get("1.0", "end"))
+        active = mode
+        if mode:
+            first = offsets.get(mode, 0)
+            if first == SIZES[mode]:
+                status.config(text=f"{mode} complete • {first:,} candidates checked.")
+                return
+            names = [name_at(mode, i) for i in range(first, min(first + BATCH, SIZES[mode]))]
+            tree.delete(*tree.get_children())
+        else:
+            names = candidates(editor.get("1.0", "end"))
         if not names:
             status.config(text="Add some names first.")
             return
         from collections import deque
         pending = deque(names)
         total = len(names)
-        hits.clear()
-        tree.delete(*tree.get_children())
+        if not mode:
+            tree.delete(*tree.get_children())
         progress.config(maximum=total, value=0)
         stop.clear()
         running = True
@@ -183,16 +272,26 @@ def main():
                         widget.config(state="normal")
                     cancel.config(state="disabled")
                     word = "Stopped" if pending else "Done"
-                    status.config(text=f"{word} • {len(hits)} available • {len(pending)} unchecked")
+                    if active:
+                        refresh()
+                        word += f" • {active} {offsets.get(active, 0):,}/{SIZES[active]:,}"
+                        if not save_progress():
+                            word += " (unsaved)"
+                    status.config(text=f"{word} • {len(hits)} hits this session • {len(pending)} left in batch")
                     break
                 name, state, detail = item
                 tree.insert("", "end", values=item, tags=(state,))
-                if state == "Available":
+                if state == "Available" and name not in hits:
                     hits.append(name)
                 if state != "Unknown":
                     pending.popleft()
+                    if active:
+                        offsets[active] = offsets.get(active, 0) + 1
+                        if offsets[active] % 10 == 0:
+                            save_progress()
                 progress.config(value=total-len(pending))
-                status.config(text=f"{total-len(pending)}/{total} checked • {len(hits)} available")
+                prefix = f"{active} {offsets.get(active, 0):,}/{SIZES[active]:,} • " if active else ""
+                status.config(text=prefix + f"{total-len(pending)}/{total} checked • {len(hits)} hits this session")
         except Empty:
             pass
         root.after(80, poll)
@@ -201,10 +300,24 @@ def main():
               button(controls, "Suggest 10", suggest),
               button(controls, "Clear", lambda: editor.delete("1.0", "end")),
               button(controls, "Check names", start, mint)]
+    for mode in SIZES:
+        mode_buttons[mode] = button(modes, mode, lambda key=mode: start(key), mint)
+    locked.extend(mode_buttons.values())
+    locked.append(button(modes, "Reset presets", reset))
+    refresh()
     cancel = button(controls, "Stop", stop.set)
     cancel.config(state="disabled")
     button(footer, "Save available", lambda: save(hits), mint)
     button(footer, "Save unchecked", lambda: save(pending))
+    def close():
+        if hits and not messagebox.askyesno("Close", "Closing clears session hits. Close anyway?"):
+            return
+        stop.set()
+        if running and active:
+            save_progress()
+        root.destroy()
+
+    root.protocol("WM_DELETE_WINDOW", close)
     editor.focus_set()
     poll()
     root.mainloop()
